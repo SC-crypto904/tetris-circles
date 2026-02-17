@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Circle Tetris - Crash Proof</title>
+    <style>
+        body { background: #050505; color: #fff; display: flex; flex-direction: column; align-items: center; font-family: 'Courier New', Courier, monospace; margin: 0; overflow: hidden; touch-action: none; }
+        #game-container { position: relative; margin-top: 20px; }
+        canvas { border: 4px solid #333; background: #000; display: block; outline: none; box-shadow: 0 0 40px rgba(0, 255, 0, 0.15); border-radius: 5px; }
+        .stats-container { display: flex; gap: 30px; margin-top: 15px; background: #1a1a1a; padding: 15px 25px; border-radius: 12px; border: 1px solid #333; }
+        .stat-box { text-align: center; }
+        .label { font-size: 11px; color: #666; display: block; margin-bottom: 4px; }
+        .value { font-size: 24px; color: #0f0; font-weight: bold; }
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.9); display: flex; justify-content: center;
+            align-items: center; cursor: pointer; text-align: center; z-index: 100;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="stats-container">
+        <div class="stat-box"><span class="label">SCORE</span><span id="score" class="value">0</span></div>
+        <div class="stat-box"><span class="label">LEVEL</span><span id="level" class="value">1</span></div>
+        <div class="stat-box"><span class="label">BEST</span><span id="highscore" class="value">0</span></div>
+    </div>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="320" height="500" tabindex="1"></canvas>
+        <div id="overlay"><div><h1 id="status-text" style="color:#0f0">CLICK TO START</h1><p style="color: #888;">Arrows to Move & Rotate</p></div></div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const levelEl = document.getElementById('level');
+        const highscoreEl = document.getElementById('highscore');
+        const overlay = document.getElementById('overlay');
+        const statusText = document.getElementById('status-text');
+
+        const RADIUS = 15;
+        const DIA = RADIUS * 2;
+        
+        const SHAPES = [
+            { color: '#00ffff', circles: [[0,0], [DIA,0], [DIA*2,0], [DIA*3,0]] },
+            { color: '#ffff00', circles: [[0,0], [DIA,0], [0,DIA], [DIA,DIA]] },
+            { color: '#ff00ff', circles: [[DIA,0], [0,DIA], [DIA,DIA], [DIA*2,DIA]] },
+            { color: '#ffaa00', circles: [[DIA*2,0], [0,DIA], [DIA,DIA], [DIA*2,DIA]] },
+            { color: '#00ff00', circles: [[DIA,0], [DIA*2,0], [0,DIA], [DIA,DIA]] }
+        ];
+
+        let score = 0, level = 1, gameRunning = false;
+        let settled = [], current = null, lastTime = 0, dropCounter = 0, dropInterval = 800;
+        let highscore = localStorage.getItem('circleTetrisHS') || 0;
+        highscoreEl.innerText = highscore;
+
+        function handleInput(e) {
+            if (!gameRunning || !current) return;
+            if(["ArrowUp","ArrowDown","ArrowLeft","ArrowRight"].includes(e.key)) e.preventDefault();
+            if (e.key === 'ArrowLeft' && !checkCollision(current.x - DIA, current.y, current.balls)) current.x -= DIA;
+            if (e.key === 'ArrowRight' && !checkCollision(current.x + DIA, current.y, current.balls)) current.x += DIA;
+            if (e.key === 'ArrowDown') attemptDrop();
+            if (e.key === 'ArrowUp') current.rotate();
+        }
+
+        window.addEventListener('keydown', handleInput);
+        canvas.addEventListener('blur', () => { if(gameRunning) canvas.focus(); });
+
+        overlay.addEventListener('click', () => {
+            if (gameRunning) return;
+            resetGame();
+            overlay.style.display = 'none';
+            gameRunning = true;
+            canvas.focus();
+            lastTime = performance.now();
+            requestAnimationFrame(update);
+        });
+
+        function resetGame() {
+            score = 0; level = 1; dropInterval = 800; settled = [];
+            scoreEl.innerText = "0"; levelEl.innerText = "1";
+            current = new Piece();
+        }
+
+        class Piece {
+            constructor() {
+                const type = SHAPES[Math.floor(Math.random() * SHAPES.length)];
+                this.color = type.color;
+                this.x = DIA * 3;
+                this.y = 0;
+                this.balls = type.circles.map(c => ({dx: c[0], dy: c[1]}));
+            }
+            draw() {
+                ctx.save();
+                ctx.shadowBlur = 15; ctx.shadowColor = this.color;
+                ctx.strokeStyle = 'white'; ctx.lineWidth = 2; ctx.fillStyle = this.color;
+                this.balls.forEach(b => {
+                    ctx.beginPath();
+                    ctx.arc(this.x + b.dx, this.y + b.dy, RADIUS - 1, 0, Math.PI * 2);
+                    ctx.fill(); ctx.stroke();
+                });
+                ctx.restore();
+            }
+            rotate() {
+                const oldBalls = this.balls.map(b => ({...b}));
+                this.balls.forEach(b => { const oldX = b.dx; b.dx = -b.dy + DIA; b.dy = oldX; });
+                if (checkCollision(this.x, this.y, this.balls)) this.balls = oldBalls;
+            }
+        }
+
+        function checkCollision(nx, ny, balls) {
+            for (let b of balls) {
+                let bx = nx + b.dx, by = ny + b.dy;
+                if (bx < RADIUS || bx > canvas.width - RADIUS || by > canvas.height - RADIUS) return true;
+                for (let s of settled) if (Math.hypot(bx - s.x, by - s.y) < DIA - 2) return true;
+            }
+            return false;
+        }
+
+        function attemptDrop() {
+            if (!current) return;
+            if (!checkCollision(current.x, current.y + DIA, current.balls)) current.y += DIA;
+            else lockPiece();
+            dropCounter = 0;
+        }
+
+        function lockPiece() {
+            current.balls.forEach(b => settled.push({x: current.x + b.dx, y: current.y + b.dy, color: current.color}));
+            if (current.y <= DIA) {
+                gameRunning = false;
+                if (score > highscore) {
+                    highscore = score;
+                    localStorage.setItem('circleTetrisHS', highscore);
+                    highscoreEl.innerText = highscore;
+                }
+                statusText.innerHTML = "GAME OVER<br><span style='font-size:20px'>Score: "+score+"</span><br><span style='font-size:14px; color:#aaa'>Click to Try Again</span>";
+                overlay.style.display = 'flex';
+            } else {
+                clearLines();
+                current = new Piece();
+            }
+        }
+
+        function clearLines() {
+            for (let y = canvas.height; y > 0; y -= 10) {
+                let row = settled.filter(c => Math.abs(c.y - y) < RADIUS);
+                if (row.length >= 10) {
+                    settled = settled.filter(c => !row.includes(c));
+                    score += 100;
+                    scoreEl.innerText = score;
+                    let newLevel = Math.floor(score / 500) + 1;
+                    if (newLevel > level) {
+                        level = newLevel; levelEl.innerText = level;
+                        dropInterval = Math.max(100, 800 - (level * 70));
+                    }
+                    settled.forEach(c => { if(c.y < y) c.y += DIA; });
+                }
+            }
+        }
+
+        function update(time = 0) {
+            if (!gameRunning) return;
+            const deltaTime = time - lastTime;
+            lastTime = time;
+            dropCounter += deltaTime;
+            if (dropCounter > dropInterval) attemptDrop();
+
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            settled.forEach(s => {
+                ctx.save(); ctx.shadowBlur = 8; ctx.shadowColor = s.color; ctx.fillStyle = s.color;
+                ctx.beginPath(); ctx.arc(s.x, s.y, RADIUS - 1, 0, Math.PI * 2); ctx.fill(); ctx.restore();
+            });
+            if(current) current.draw();
+            requestAnimationFrame(update);
+        }
+    </script>
+</body>
+</html>
